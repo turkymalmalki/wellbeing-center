@@ -1,10 +1,12 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 
 // ============================================================
 // مركز الرفاه — نظام إدارة المواعيد والحجوزات
 // Appointment & Booking System | Arabic RTL
-// النظام الأول
+// النظام الأول — مربوط بالـ API
 // ============================================================
+
+const API_URL = "https://attractive-grace-production.up.railway.app";
 
 const font = `'Noto Kufi Arabic', 'Tajawal', sans-serif`;
 
@@ -381,117 +383,83 @@ export default function BookingSystem() {
 
     const staff = form.staffId ? STAFF.find(s => s.id === +form.staffId) : null;
 
-    function tryBook() {
+    async function tryBook() {
       if (!form.staffId || !form.clientName || !form.clientPhone) {
         setResult({ ok: false, msg: "يرجى تعبئة جميع الحقول المطلوبة" });
         return;
       }
 
-      const dateObj = new Date(form.date);
-      const dayIdx = dateObj.getDay();
-
-      // Rule: No Friday/Saturday
-      if (dayIdx === 5 || dayIdx === 6) {
-        setResult({ ok: false, msg: "🚫 لا يمكن الحجز يوم الجمعة أو السبت" });
-        return;
-      }
-
-      // Rule 1: Staff available on this day
-      if (!staff.days.includes(dayIdx)) {
-        setResult({ ok: false, msg: `❌ ${staff.name} غير متاح في هذا اليوم` });
-        suggestAlternatives(staff, form.date, +form.time, form.duration, form.isOnline);
-        return;
-      }
-
-      const startH = +form.time;
-      const endH = startH + form.duration / 60;
-
-      // Rule 2: Room availability (if حضوري)
-      if (!form.isOnline) {
-        const conflictRoom = bookings.some(b =>
-          b.date === form.date && b.room === staff.room && b.status !== "ملغاة" && !b.isOnline &&
-          b.staffId !== +form.staffId && // different staff, same room
-          doTimesOverlapWithGap(b.startHour, b.startHour + b.duration/60, startH, endH, 0.25) // 15min gap
-        );
-        if (conflictRoom) {
-          // Try other rooms
-          const freeRoom = ROOMS.find(r => {
-            return !bookings.some(b =>
-              b.date === form.date && b.room === r.id && b.status !== "ملغاة" && !b.isOnline &&
-              doTimesOverlapWithGap(b.startHour, b.startHour + b.duration/60, startH, endH, 0.25)
-            );
-          });
-          if (freeRoom) {
-            setResult({ ok: false, msg: `⚠️ الغرفة ${staff.room} مشغولة. غرفة ${freeRoom.name} متاحة — هل تريد الحجز فيها؟`, altRoom: freeRoom.id });
-          } else {
-            setResult({ ok: false, msg: "❌ جميع الغرف مشغولة في هذا الوقت" });
-            suggestAlternatives(staff, form.date, startH, form.duration, form.isOnline);
-          }
-          return;
-        }
-      }
-
-      // Rule 3: Staff time conflict (same staff, 0 gap)
-      const conflictStaff = bookings.some(b =>
-        b.date === form.date && b.staffId === +form.staffId && b.status !== "ملغاة" &&
-        doTimesOverlap(b.startHour, b.startHour + b.duration/60, startH, endH)
-      );
-      if (conflictStaff) {
-        setResult({ ok: false, msg: `❌ ${staff.name} لديه جلسة في هذا الوقت` });
-        suggestAlternatives(staff, form.date, startH, form.duration, form.isOnline);
-        return;
-      }
-
-      // ✅ Book!
-      const newBooking = {
-        id: `B-${String(bookings.length + 1).padStart(4,"0")}`,
-        staffId: +form.staffId,
-        staffName: staff.name,
-        date: form.date,
-        startHour: startH,
-        duration: form.duration,
-        room: form.isOnline ? null : staff.room,
-        isOnline: form.isOnline,
-        clientName: form.clientName,
-        clientPhone: form.clientPhone,
-        type: form.type,
-        status: "مؤكد",
-        refNumber: `REF-${String(2000 + bookings.length)}`,
-      };
-      setBookings(prev => [...prev, newBooking]);
-      setResult({ ok: true, msg: `✅ تم الحجز بنجاح! الرقم المرجعي: ${newBooking.refNumber}`, booking: newBooking });
+      setResult({ ok: false, msg: "⏳ جاري الحجز..." });
       setAlternatives([]);
-    }
 
-    function suggestAlternatives(staff, date, time, duration, isOnline) {
-      const alts = [];
-      // Alt 1: Same day, different time
-      for (let h = WORK_HOURS_START; h < WORK_HOURS_END - duration/60; h += 0.5) {
-        if (h === time) continue;
-        const conflict = bookings.some(b =>
-          b.date === date && b.staffId === staff.id && b.status !== "ملغاة" &&
-          doTimesOverlap(b.startHour, b.startHour + b.duration/60, h, h + duration/60)
-        );
-        if (!conflict) {
-          alts.push({ date, time: h, label: `نفس اليوم — ${timeToStr(h)}` });
-          break;
+      // Convert time from decimal (10.5) to HH:MM format ("10:30")
+      const timeNum = parseFloat(form.time);
+      const hours = Math.floor(timeNum);
+      const minutes = Math.round((timeNum - hours) * 60);
+      const timeStr = `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}`;
+
+      const body = {
+        staff_id: +form.staffId,
+        date: form.date,
+        start_time: timeStr,
+        duration: form.duration,
+        mode: form.isOnline ? "online" : "onsite",
+        session_type: form.type === "فردي" ? "individual" : form.type === "زوجي" ? "couples" : form.type === "أسري" ? "family" : "individual",
+        client_name: form.clientName,
+        client_phone: form.clientPhone,
+        client_email: form.clientEmail || null,
+      };
+
+      try {
+        const res = await fetch(`${API_URL}/api/bookings/public`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          // Add to local state for immediate UI update
+          const staff = STAFF.find(s => s.id === +form.staffId);
+          const newBooking = {
+            id: data.booking.id,
+            staffId: +form.staffId,
+            staffName: staff?.name || "",
+            date: form.date,
+            startHour: timeNum,
+            duration: form.duration,
+            room: data.booking.room || null,
+            isOnline: form.isOnline,
+            clientName: form.clientName,
+            clientPhone: form.clientPhone,
+            type: form.type,
+            status: "مؤكد",
+            refNumber: data.ref_number,
+          };
+          setBookings(prev => [...prev, newBooking]);
+          setResult({ ok: true, msg: `✅ تم الحجز بنجاح! الرقم المرجعي: ${data.ref_number}` });
+          setAlternatives([]);
+        } else {
+          const err = await res.json();
+          const detail = err.detail;
+          if (typeof detail === "object" && detail.alternatives) {
+            setResult({ ok: false, msg: detail.message });
+            // Convert API alternatives to local format
+            const alts = detail.alternatives.map(a => ({
+              date: a.date,
+              time: a.time,
+              label: a.label,
+            }));
+            setAlternatives(alts);
+          } else {
+            setResult({ ok: false, msg: typeof detail === "string" ? detail : detail?.message || "حدث خطأ" });
+          }
         }
+      } catch (e) {
+        console.error("Booking error:", e);
+        setResult({ ok: false, msg: "❌ خطأ في الاتصال بالخادم. حاول مرة أخرى." });
       }
-      // Alt 2: Next available day
-      const baseDate = new Date(date);
-      for (let d = 1; d <= 14; d++) {
-        const nextDate = new Date(baseDate);
-        nextDate.setDate(baseDate.getDate() + d);
-        if (nextDate.getDay() === 5 || nextDate.getDay() === 6) continue;
-        if (!staff.days.includes(nextDate.getDay())) continue;
-        alts.push({ date: formatDate(nextDate), time, label: `${DAY_NAMES[nextDate.getDay()]} ${nextDate.getDate()}/${nextDate.getMonth()+1} — ${timeToStr(time)}` });
-        break;
-      }
-      setAlternatives(alts);
     }
-
-    function doTimesOverlap(s1, e1, s2, e2) { return s1 < e2 && s2 < e1; }
-    function doTimesOverlapWithGap(s1, e1, s2, e2, gap) { return (s1 - gap) < e2 && s2 < (e1 + gap); }
 
     return (
       <div style={{ maxWidth: 560, margin: "0 auto" }}>

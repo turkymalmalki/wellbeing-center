@@ -41,4 +41,22 @@ def root():
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    """Health check with database connectivity test"""
+    try:
+        from app.database import get_connection
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) as count FROM staff")
+        staff_count = cur.fetchone()["count"]
+        conn.close()
+        return {
+            "status": "healthy",
+            "database": "connected",
+            "staff_count": staff_count,
+        }
+    except Exception as e:
+        return {
+            "status": "unhealthy",
+            "database": "disconnected",
+            "error": str(e),
+        }

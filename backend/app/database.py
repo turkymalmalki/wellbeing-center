@@ -1,15 +1,24 @@
 """
-Database connection — Supabase/PostgreSQL
+Database Connection — اتصال قاعدة البيانات
+PostgreSQL via psycopg2
 """
 import os
-from databases import Database
-from sqlalchemy import create_engine, MetaData
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@db:5432/wellbeing")
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql://postgres:yArNkgnGuSPSskogQkssMHPDJaIFttkH@postgres.railway.internal:5432/railway"
+)
 
-database = Database(DATABASE_URL)
-metadata = MetaData()
-engine = create_engine(DATABASE_URL)
+def get_db():
+    """Get database connection with RealDictCursor (returns dicts not tuples)"""
+    conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
-async def get_db():
-    return database
+def get_connection():
+    """Direct connection (non-generator) for simple queries"""
+    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
