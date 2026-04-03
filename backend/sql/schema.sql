@@ -142,7 +142,7 @@ CREATE TABLE bookings (
     booking_date DATE NOT NULL,
     start_time TIME NOT NULL,
     duration_minutes INT NOT NULL CHECK (duration_minutes IN (30, 45, 60, 90)),
-    end_time TIME GENERATED ALWAYS AS (start_time + (duration_minutes || ' minutes')::INTERVAL) STORED,
+    end_time TIME, -- calculated by trigger
     session_type session_type NOT NULL DEFAULT 'individual',
     mode session_mode NOT NULL DEFAULT 'onsite',
     room_id VARCHAR(50) REFERENCES rooms(id), -- NULL for online
@@ -196,15 +196,10 @@ CREATE TABLE session_notes (
     -- Encryption (field-level for notes)
     encrypted BOOLEAN DEFAULT TRUE,
     -- Validation
-    word_count INT GENERATED ALWAYS AS (
-        array_length(regexp_split_to_array(
-            COALESCE(subjective,'') || ' ' || COALESCE(objective,'') || ' ' ||
-            COALESCE(assessment,'') || ' ' || COALESCE(plan,''), '\s+'
-        ), 1)
-    ) STORED,
+    word_count INT DEFAULT 0, -- calculated by trigger
     created_at TIMESTAMPTZ DEFAULT NOW(),
     -- Must be written within 24 hours
-    deadline TIMESTAMPTZ GENERATED ALWAYS AS (created_at + INTERVAL '24 hours') STORED
+    deadline TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '24 hours')
 );
 
 -- ============================================================
@@ -241,8 +236,8 @@ CREATE TABLE invoices (
     -- Amounts
     base_amount DECIMAL(10,2) NOT NULL,
     vat_rate DECIMAL(5,4) DEFAULT 0.15,
-    vat_amount DECIMAL(10,2) GENERATED ALWAYS AS (base_amount * vat_rate) STORED,
-    total_amount DECIMAL(10,2) GENERATED ALWAYS AS (base_amount + (base_amount * vat_rate)) STORED,
+    vat_amount DECIMAL(10,2), -- calculated by trigger
+    total_amount DECIMAL(10,2), -- calculated by trigger
     -- Details
     service_description TEXT DEFAULT 'جلسة استشارية نفسية — بدون تشخيص',
     invoice_type invoice_type DEFAULT 'simplified',
@@ -270,8 +265,8 @@ CREATE TABLE credit_notes (
     original_invoice_id VARCHAR(30) REFERENCES invoices(id) NOT NULL,
     issue_date DATE NOT NULL DEFAULT CURRENT_DATE,
     base_amount DECIMAL(10,2) NOT NULL,
-    vat_amount DECIMAL(10,2) GENERATED ALWAYS AS (base_amount * 0.15) STORED,
-    total_amount DECIMAL(10,2) GENERATED ALWAYS AS (base_amount + (base_amount * 0.15)) STORED,
+    vat_amount DECIMAL(10,2), -- calculated by trigger
+    total_amount DECIMAL(10,2), -- calculated by trigger
     reason TEXT,
     refund_type refund_type NOT NULL,
     status credit_note_status DEFAULT 'issued',
@@ -576,3 +571,61 @@ INSERT INTO packages (name, sessions_count, discount_percentage, validity_months
 
 -- Reset sequence
 SELECT setval('staff_id_seq', 12);
+
+
+-- ============================================================
+-- TRIGGERS (replacing GENERATED ALWAYS AS for compatibility)
+-- ============================================================
+
+-- Booking: calculate end_time
+CREATE OR REPLACE FUNCTION calc_end_time() RETURNS TRIGGER AS $$
+BEGIN
+    NEW.end_time := NEW.start_time + (NEW.duration_minutes * INTERVAL '1 minute');
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_booking_end_time
+    BEFORE INSERT OR UPDATE ON bookings
+    FOR EACH ROW EXECUTE FUNCTION calc_end_time();
+
+-- Invoice: calculate vat and total
+CREATE OR REPLACE FUNCTION calc_invoice_amounts() RETURNS TRIGGER AS $$
+BEGIN
+    NEW.vat_amount := NEW.base_amount * NEW.vat_rate;
+    NEW.total_amount := NEW.base_amount + (NEW.base_amount * NEW.vat_rate);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_invoice_amounts
+    BEFORE INSERT OR UPDATE ON invoices
+    FOR EACH ROW EXECUTE FUNCTION calc_invoice_amounts();
+
+-- Credit Note: calculate vat and total
+CREATE OR REPLACE FUNCTION calc_credit_note_amounts() RETURNS TRIGGER AS $$
+BEGIN
+    NEW.vat_amount := NEW.base_amount * 0.15;
+    NEW.total_amount := NEW.base_amount + (NEW.base_amount * 0.15);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_credit_note_amounts
+    BEFORE INSERT OR UPDATE ON credit_notes
+    FOR EACH ROW EXECUTE FUNCTION calc_credit_note_amounts();
+
+-- Session Notes: calculate word count
+CREATE OR REPLACE FUNCTION calc_word_count() RETURNS TRIGGER AS $$
+BEGIN
+    NEW.word_count := array_length(regexp_split_to_array(
+        COALESCE(NEW.subjective,'') || ' ' || COALESCE(NEW.objective,'') || ' ' ||
+        COALESCE(NEW.assessment,'') || ' ' || COALESCE(NEW.plan,''), '\s+'
+    ), 1);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_note_word_count
+    BEFORE INSERT OR UPDATE ON session_notes
+    FOR EACH ROW EXECUTE FUNCTION calc_word_count();
