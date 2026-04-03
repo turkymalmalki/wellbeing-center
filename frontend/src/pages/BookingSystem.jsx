@@ -539,7 +539,7 @@ export default function BookingSystem() {
           </Field>
 
           {/* Book button */}
-          <button onClick={tryBook} disabled={isLoading} style={{
+          <button type="button" onClick={tryBook} disabled={isLoading} style={{
             width: "100%", padding: "14px", borderRadius: 12, border: "none",
             background: isLoading ? t.textDim : `linear-gradient(135deg, ${t.accent}, ${t.accentDim})`,
             color: "#fff", fontSize: 15, fontWeight: 700,
