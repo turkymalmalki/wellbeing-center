@@ -380,15 +380,20 @@ export default function BookingSystem() {
     const [form, setForm] = useState({ staffId: "", date: "2026-04-06", time: "10", duration: 45, isOnline: false, clientName: "", clientPhone: "", clientEmail: "", type: "فردي" });
     const [result, setResult] = useState(null);
     const [alternatives, setAlternatives] = useState([]);
+    const [isLoading, setIsLoading] = useState(false);
 
     const staff = form.staffId ? STAFF.find(s => s.id === +form.staffId) : null;
 
-    async function tryBook() {
+    async function tryBook(e) {
+      if (e) e.preventDefault();
+      if (isLoading) return;
+      
       if (!form.staffId || !form.clientName || !form.clientPhone) {
         setResult({ ok: false, msg: "يرجى تعبئة جميع الحقول المطلوبة" });
         return;
       }
 
+      setIsLoading(true);
       setResult({ ok: false, msg: "⏳ جاري الحجز..." });
       setAlternatives([]);
 
@@ -458,6 +463,8 @@ export default function BookingSystem() {
       } catch (e) {
         console.error("Booking error:", e);
         setResult({ ok: false, msg: "❌ خطأ في الاتصال بالخادم. حاول مرة أخرى." });
+      } finally {
+        setIsLoading(false);
       }
     }
 
@@ -532,13 +539,14 @@ export default function BookingSystem() {
           </Field>
 
           {/* Book button */}
-          <button onClick={tryBook} style={{
+          <button onClick={tryBook} disabled={isLoading} style={{
             width: "100%", padding: "14px", borderRadius: 12, border: "none",
-            background: `linear-gradient(135deg, ${t.accent}, ${t.accentDim})`,
+            background: isLoading ? t.textDim : `linear-gradient(135deg, ${t.accent}, ${t.accentDim})`,
             color: "#fff", fontSize: 15, fontWeight: 700,
-            cursor: "pointer", fontFamily: font, marginTop: 10,
+            cursor: isLoading ? "not-allowed" : "pointer", fontFamily: font, marginTop: 10,
+            opacity: isLoading ? 0.6 : 1,
           }}>
-            تأكيد الحجز
+            {isLoading ? "⏳ جاري الحجز..." : "تأكيد الحجز"}
           </button>
 
           {/* Result */}
